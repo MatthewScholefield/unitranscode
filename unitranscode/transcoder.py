@@ -355,13 +355,19 @@ class Transcoder:
     def _handle_amix(
         args: list, infos: List[EncodingInfo], audio_indices: List[int]
     ):
-        audio_count = sum(len(infos[i].audio_streams) for i in audio_indices)
-        if audio_count > 1:
-            amerge_inputs = ''.join(f'[{i}]' for i in audio_indices)
+        # Every audio stream of the inputs, including several in one file,
+        # such as a screen recording with the microphone on its own track
+        sources = [
+            f'[{i}:a:{j}]'
+            for i in audio_indices
+            for j in range(len(infos[i].audio_streams))
+        ]
+        if len(sources) > 1:
             args.extend(
                 [
                     '-filter_complex',
-                    f'{amerge_inputs}amix=inputs={audio_count}',
+                    f'{"".join(sources)}amix=inputs={len(sources)}[mixed]',
+                    *['-map', '[mixed]'],
                 ]
             )
             return True
@@ -444,7 +450,7 @@ class Transcoder:
                 )
             video_index, video_stream = video_streams[0]
             args.extend(['-map', f'{video_index}:v'])
-            args.extend(['-vsync', '2'])
+            args.extend(['-fps_mode', 'vfr'])
             if splitext(output)[-1].lower() == '.mp4':
                 args.extend(['-level', '3.1'])
             extra_maybe_args = []
@@ -488,9 +494,7 @@ class Transcoder:
             )
 
         audio_infos = [
-            infos[i].audio_stream
-            for i in audio_indices
-            if infos[i].audio_stream_maybe
+            stream for i in audio_indices for stream in infos[i].audio_streams
         ]
         if not audio_infos:
             raise UnitranscodeFormatError(
