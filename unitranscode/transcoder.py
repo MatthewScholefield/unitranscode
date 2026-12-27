@@ -9,6 +9,7 @@ from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import nullcontext, suppress
 from functools import cached_property, lru_cache
 from os.path import abspath, isfile, splitext
+from pathlib import Path
 from signal import SIGCONT, SIGTSTP
 from subprocess import PIPE, Popen
 from tempfile import NamedTemporaryFile
@@ -189,20 +190,24 @@ class Transcoder:
         pos_end_s: float = None,
         on_progress: ProgressHandler = None,
         op: FfmpegOperation = None,
-        force_no_transcode: bool = True,
+        force_no_transcode: bool = False,
     ) -> str:
         op = op or self.op()
-        assert force_no_transcode, 'Transcoding not supported yet for chop'
         assert (
             pos_start_s is None or pos_end_s is not None
         ), 'Must specify either start or end position to chop to'
+        check_mp3 = not force_no_transcode and Path(out_file).suffix.lower() == '.mp3'
+        info = self.info(in_file) if check_mp3 or on_progress else None
+        copy_streams = not check_mp3 or all(
+            stream.get('codec_name') == 'mp3' for stream in info.audio_streams
+        )
         self.ffmpeg(
             *['-i', in_file],
-            *['-c', 'copy'],
+            *['-c', 'copy'] * copy_streams,
             *['-ss', str(pos_start_s)] * (pos_start_s is not None),
             *['-to', str(pos_end_s)] * (pos_end_s is not None),
             out_file,
-            duration_s=self.info(in_file).duration_s if on_progress else None,
+            duration_s=info.duration_s if on_progress else None,
             on_progress=on_progress,
             op=op,
         )
