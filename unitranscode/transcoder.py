@@ -9,6 +9,7 @@ from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import nullcontext, suppress
 from functools import cached_property, lru_cache
 from os.path import abspath, isfile, splitext
+from pathlib import Path
 from signal import SIGCONT, SIGTSTP
 from subprocess import PIPE, Popen
 from tempfile import NamedTemporaryFile
@@ -189,20 +190,39 @@ class Transcoder:
         pos_end_s: float = None,
         on_progress: ProgressHandler = None,
         op: FfmpegOperation = None,
-        force_no_transcode: bool = True,
+        force_no_transcode: bool = False,
     ) -> str:
         op = op or self.op()
-        assert force_no_transcode, 'Transcoding not supported yet for chop'
         assert (
             pos_start_s is None or pos_end_s is not None
         ), 'Must specify either start or end position to chop to'
+        check_mp3 = (
+            not force_no_transcode
+            and Path(out_file).suffix.lower() == '.mp3'
+            and Path(in_file).is_file()
+        )
+        info = self.info(in_file) if check_mp3 or on_progress else None
+        copy_streams = True
+        if check_mp3:
+            codecs = {s.get('codec_name') for s in info.audio_streams}
+            if 'mp3' in codecs and len(codecs) > 1:
+                selected_audio = self.ffmpeg(
+                    *['-i', in_file],
+                    *['-vn', '-frames:a', '0'],
+                    *['-c', 'copy', '-f', 'framecrc', '-'],
+                )
+                copy_streams = (
+                    b'#codec_id 0: mp3' in selected_audio.stdout_bytes.splitlines()
+                )
+            elif codecs:
+                copy_streams = 'mp3' in codecs
         self.ffmpeg(
             *['-i', in_file],
-            *['-c', 'copy'],
+            *['-c', 'copy'] * copy_streams,
             *['-ss', str(pos_start_s)] * (pos_start_s is not None),
             *['-to', str(pos_end_s)] * (pos_end_s is not None),
             out_file,
-            duration_s=self.info(in_file).duration_s if on_progress else None,
+            duration_s=info.duration_s if on_progress else None,
             on_progress=on_progress,
             op=op,
         )
