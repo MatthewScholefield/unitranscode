@@ -196,11 +196,26 @@ class Transcoder:
         assert (
             pos_start_s is None or pos_end_s is not None
         ), 'Must specify either start or end position to chop to'
-        check_mp3 = not force_no_transcode and Path(out_file).suffix.lower() == '.mp3'
-        info = self.info(in_file) if check_mp3 or on_progress else None
-        copy_streams = not check_mp3 or all(
-            stream.get('codec_name') == 'mp3' for stream in info.audio_streams
+        check_mp3 = (
+            not force_no_transcode
+            and Path(out_file).suffix.lower() == '.mp3'
+            and Path(in_file).is_file()
         )
+        info = self.info(in_file) if check_mp3 or on_progress else None
+        copy_streams = True
+        if check_mp3:
+            codecs = {s.get('codec_name') for s in info.audio_streams}
+            if 'mp3' in codecs and len(codecs) > 1:
+                selected_audio = self.ffmpeg(
+                    *['-i', in_file],
+                    *['-vn', '-frames:a', '0'],
+                    *['-c', 'copy', '-f', 'framecrc', '-'],
+                )
+                copy_streams = (
+                    b'#codec_id 0: mp3' in selected_audio.stdout_bytes.splitlines()
+                )
+            elif codecs:
+                copy_streams = 'mp3' in codecs
         self.ffmpeg(
             *['-i', in_file],
             *['-c', 'copy'] * copy_streams,
